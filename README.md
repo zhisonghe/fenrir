@@ -16,6 +16,7 @@ uv venv --python 3.11 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 ```
 
+Add `python-igraph` (`pip install -e ".[leiden]"`) to use Leiden clustering.
 Requires Python >= 3.10 and internet access (first download of annotations, and ID conversion).
 Annotations are cached in `~/.cache/fenrir` (override with the `FENRIR_CACHE_DIR` environment variable).
 A runnable walkthrough is in `notebooks/example.ipynb`.
@@ -86,18 +87,60 @@ Other options: `correction` (any `statsmodels` method, default `"fdr_bh"`), `min
 
 ## Reduce redundancy
 
-GO results are highly redundant. Cluster terms by shared hit genes and keep one per cluster:
+GO results are highly redundant. `cluster_terms` groups significant terms by the Jaccard index of
+their hit genes and flags one representative per cluster:
 
 ```python
-sig = fenrir.cluster_terms(res[res.padj < 0.05], threshold=0.5)
-sig[sig.is_representative]
+sig = res[res.padj < 0.01]
+cl = fenrir.cluster_terms(sig, method="louvain", resolution=1.5, by="pvalue")
+cl[cl.is_representative]
 ```
 
-## Plot
+- `method`: `"louvain"` (default) or `"leiden"` (needs `python-igraph`) community detection on the
+  Jaccard-weighted graph, where a higher `resolution` gives more, smaller clusters; or
+  `"hierarchical"` (average linkage, merge while mean similarity >= `threshold`).
+- `by`: how the representative is chosen: `"pvalue"` (default), `"padj"`, `"fold_enrichment"`,
+  `"odds_ratio"`, `"overlap"` or `"gene_ratio"`.
+- Clustering runs separately per library (and per query for `ora_multi` output). Use
+  `by_library=False` to cluster across libraries, e.g. GO BP + MF + CC together.
+
+## Compare several gene sets
+
+A common design: test several gene sets (for example clusters of differentially expressed genes)
+against the same background, pick representative terms per gene set, pool them, and compare.
 
 ```python
-fenrir.dotplot(res[res.library == "GO_BP"], top=15, title="GO BP")
+# 1. ORA for each gene set (dict {name: genes}, or a Series mapping gene -> cluster label)
+res = fenrir.ora_multi(gene_sets_of_interest, background, {"GO_BP": "GO_BP"}, min_size=10)
+#    e.g. clusters = pd.Series({"STAT1": 1, "MKI67": 2, ...}); fenrir.ora_multi(clusters, background, ...)
+
+# 2. per gene set: keep padj < 0.01, cluster terms, take one representative per cluster; pool them
+terms = fenrir.representative_terms(res, alpha=0.01, method="louvain", resolution=1.5, by="pvalue")
+
+# 3. dot plot: gene sets on x, pooled representative terms on y
+ax = fenrir.dotplot_multi(res, terms)
 ```
+
+`representative_terms` returns one row per distinct term (`library, term, first_query, n_queries`).
+`dotplot_multi` then looks each pooled term up in the *full* result of every gene set, so a term
+picked as representative in one gene set also shows its enrichment in the others.
+
+`dotplot_multi` options:
+
+```python
+fenrir.dotplot_multi(res, terms,
+                     queries=["c3", "c1", "c2"],       # x order (e.g. from a dendrogram), or a subset
+                     color="fold_enrichment",           # fill: fold_enrichment, odds_ratio, pvalue/padj (-log10) ...
+                     size="overlap",                    # dot size: number of hit genes
+                     color_limits=(0, 50),              # values above are squished to the limit
+                     color_scale="sqrt", cmap="inferno",
+                     max_padj=0.05,                     # only draw dots where padj <= 0.05 (None: draw all)
+                     term_order="first_query",          # or "as_given"
+                     labels_right=True)                 # term labels on the right
+```
+
+By default terms are ordered by the first gene set (left to right) in which they are enriched,
+then by p-value, which gives a block-diagonal layout.
 
 ## Ranked GSEA
 
@@ -139,8 +182,8 @@ matching is case-insensitive by default.
 
 - KEGG is available for human only, as the MSigDB legacy snapshot. Check KEGG's license terms for your use.
 - MSigDB is pinned to release 2025.1 by default so results are reproducible.
-- Python API summary: `ora`, `gsea`, `load_gene_sets`, `load_go`, `load_msigdb`, `available_sources`,
-  `read_gmt`, `write_gmt`, `convert_ids`, `convert_list`, `cluster_terms`, `dotplot`.
+- Python API summary: `ora`, `ora_multi`, `gsea`, `load_gene_sets`, `load_go`, `load_msigdb`, `available_sources`,
+  `read_gmt`, `write_gmt`, `convert_ids`, `convert_list`, `cluster_terms`, `representative_terms`, `dotplot`, `dotplot_multi`.
 
 ## Tests
 

@@ -9,11 +9,12 @@ description = "Functional enrichment (ORA + GSEA) for notebooks: GO, Reactome, K
 requires-python = ">=3.10"
 dependencies = [
   "gseapy>=1.1", "goatools", "mygene", "pandas", "numpy", "scipy",
-  "statsmodels", "matplotlib", "lxml",
+  "statsmodels", "matplotlib", "lxml", "networkx",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ipykernel"]
+leiden = ["python-igraph"]
+dev = ["pytest", "ipykernel", "python-igraph"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fenrir"]

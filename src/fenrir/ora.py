@@ -117,3 +117,53 @@ def _resolve_libraries(gene_sets, species, library_name) -> dict[str, GeneSets]:
         return {name: (load_gene_sets(v, species) if isinstance(v, str) else v)
                 for name, v in gene_sets.items()}
     raise TypeError("gene_sets must be a dict, a source name, or a dict of libraries")
+
+
+def ora_multi(queries: "Mapping[str, Iterable[str]] | pd.Series", background: Iterable[str] | None,
+              gene_sets: "GeneSets | str | Mapping[str, GeneSets | str]", species: str = "human",
+              **ora_kwargs) -> pd.DataFrame:
+    """Run :func:`ora` on several gene sets against the same background and gene-set libraries.
+
+    Parameters
+    ----------
+    queries : ``{name: genes}`` dict, or a Series mapping gene -> group label (e.g. the
+        cluster of each differentially expressed gene); each distinct label becomes a query.
+    background, gene_sets, species, **ora_kwargs : as for :func:`ora`
+        (``method``, ``min_size``, ``max_size``, ``correction``, ...). Libraries are loaded once.
+
+    Returns the concatenated results with an extra first column ``query``. Queries are kept
+    in the order given (sorted label order for a Series). Queries with no genes left after
+    intersecting with the background are skipped with a warning.
+    """
+    if isinstance(queries, pd.Series):
+        queries = {lab: list(g.index) for lab, g in queries.groupby(queries, sort=True)}
+    ci = ora_kwargs.get("case_insensitive", True)
+    libs = _resolve_libraries(gene_sets, species, ora_kwargs.pop("library_name", None))
+    if background is None:
+        warnings.warn("No background given: using all genes in the gene sets as background.", stacklevel=2)
+        bg = None
+    else:
+        bg = list(background)
+        bg_norm = _norm(bg, ci)
+    frames, attrs = [], {}
+    for name, genes in queries.items():
+        genes = list(genes)
+        if bg is not None:
+            outside = _norm(genes, ci) - bg_norm
+            if outside:
+                warnings.warn(f"[{name}] {len(outside)}/{len(set(genes))} genes not in the background were "
+                              f"dropped (e.g. {sorted(outside)[:5]}).", stacklevel=2)
+                genes = [g for g in genes if (str(g).upper() if ci else str(g)) in bg_norm]
+        if not genes:
+            warnings.warn(f"[{name}] no genes left after intersecting with the background; skipped.",
+                          stacklevel=2)
+            continue
+        res = ora(genes, bg, libs, species=species, **ora_kwargs)
+        attrs[name] = res.attrs
+        res.insert(0, "query", name)
+        frames.append(res)
+    if not frames:
+        raise ValueError("No query produced results.")
+    out = pd.concat(frames, ignore_index=True)
+    out.attrs["queries"] = attrs
+    return out
