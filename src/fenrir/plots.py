@@ -1,4 +1,6 @@
 """Simple matplotlib plots for enrichment results."""
+import warnings
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
@@ -30,7 +32,7 @@ def _metric(df, name):
 
 
 def dotplot_multi(res, terms=None, queries=None, color: str = "fold_enrichment", size: str = "overlap",
-                  max_padj: float | None = 0.05, term_order: str = "first_query", cmap: str = "inferno",
+                  max_padj: "float | str | None" = "auto", term_order: str = "first_query", cmap: str = "inferno",
                   color_limits: tuple | None = None, color_scale: str = "sqrt", size_range=(10, 300),
                   size_scale: str = "sqrt", labels_right: bool = False, max_label_len: int = 70,
                   figsize: tuple | None = None, ax=None):
@@ -45,7 +47,10 @@ def dotplot_multi(res, terms=None, queries=None, color: str = "fold_enrichment",
     queries : x-axis order (default: order of appearance in ``res``); may be a subset.
     color, size : columns mapped to fill colour and dot size (``"fold_enrichment"``,
         ``"overlap"``, ``"odds_ratio"``, ``"gene_ratio"``, ``"pvalue"``/``"padj"`` shown as -log10).
-    max_padj : dots are drawn only where ``padj <= max_padj`` (``None`` = draw all).
+    max_padj : dots are drawn only where ``padj <= max_padj`` (``None`` = draw all). The default
+        ``"auto"`` is ``max(0.05, alpha)`` when ``terms`` comes from :func:`representative_terms`
+        (so every pooled term is drawn in the query it was selected in), else 0.05. Terms with no
+        dot left are reported in a warning.
     term_order : ``"first_query"`` sorts terms by the first query (left to right) in which
         they are drawn, then by p-value there (block-diagonal layout); ``"as_given"`` keeps
         the order of ``terms``.
@@ -74,6 +79,9 @@ def dotplot_multi(res, terms=None, queries=None, color: str = "fold_enrichment",
     if not keys:
         raise ValueError("No terms to plot.")
 
+    if max_padj == "auto":
+        alpha = getattr(terms, "attrs", {}).get("alpha") if isinstance(terms, pd.DataFrame) else None
+        max_padj = max(0.05, alpha) if alpha is not None else 0.05
     d = res[res["query"].isin(queries)].copy()
     d["_key"] = list(zip(d["library"], d["term"]))
     d = d[d["_key"].isin(set(keys))]
@@ -81,6 +89,12 @@ def dotplot_multi(res, terms=None, queries=None, color: str = "fold_enrichment",
         d = d[d["padj"] <= max_padj]
     if d.empty:
         raise ValueError("None of the selected terms is enriched in the selected queries.")
+    drawn_keys = set(d["_key"])
+    missing = [k[1] for k in keys if k not in drawn_keys]
+    if missing:
+        warnings.warn(f"{len(missing)} of {len(keys)} terms have no result with padj <= {max_padj} in the "
+                      f"selected queries and were not drawn (raise max_padj or use None): "
+                      f"{missing[:5]}{' ...' if len(missing) > 5 else ''}", stacklevel=2)
     d["_x"] = d["query"].map({q: i for i, q in enumerate(queries)})
     d["_c"], clabel = _metric(d, color)
     d["_s"], slabel = _metric(d, size)

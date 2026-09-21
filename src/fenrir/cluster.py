@@ -129,7 +129,9 @@ def representative_terms(res: pd.DataFrame, alpha: float = 0.01, alpha_col: str 
     """
     sig = res[res[alpha_col] < alpha]
     if sig.empty:
-        return pd.DataFrame(columns=["library", "term", "first_query", "n_queries"])
+        empty = pd.DataFrame(columns=["library", "term", "first_query", "n_queries"])
+        empty.attrs.update(alpha=alpha, alpha_col=alpha_col)
+        return empty
     cl = cluster_terms(sig, by=by, **cluster_kw)
     reps = cl[cl["is_representative"]].copy()
     if "query" not in reps:
@@ -139,4 +141,6 @@ def representative_terms(res: pd.DataFrame, alpha: float = 0.01, alpha_col: str 
     reps = reps.sort_values(["_q", "pvalue"], kind="stable")
     agg = reps.groupby(["library", "term"], sort=False).agg(first_query=("query", "first"),
                                                             n_queries=("query", "nunique"))
-    return agg.reset_index()
+    out = agg.reset_index()
+    out.attrs.update(alpha=alpha, alpha_col=alpha_col)   # lets dotplot_multi draw what was selected
+    return out

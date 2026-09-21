@@ -86,3 +86,39 @@ def test_no_significant_terms_is_handled():
     res = fenrir.ora_multi({"q": BG[250:252]}, BG, SETS)
     assert fenrir.cluster_terms(res[res["padj"] < 1e-12]).empty
     assert fenrir.representative_terms(res, alpha=1e-12).empty
+
+
+def test_clustering_and_representatives_are_per_query():
+    """Each query is clustered on its own; pooling happens only afterwards."""
+    res = fenrir.ora_multi(QUERIES, BG, SETS)
+    sig = res[res["padj"] < 0.05]
+    cl = fenrir.cluster_terms(sig)
+    assert (cl.groupby("cluster")["query"].nunique() == 1).all()          # no cluster mixes queries
+    pooled = set(zip(*[fenrir.representative_terms(res, alpha=0.05)[c] for c in ("library", "term")]))
+    manual = set()
+    for _, g in res.groupby("query"):                                      # explicit per-query loop
+        c = fenrir.cluster_terms(g[g["padj"] < 0.05])
+        manual |= set(zip(c[c["is_representative"]]["library"], c[c["is_representative"]]["term"]))
+    assert pooled == manual
+    # a term that is redundant with another one only *across* queries is not merged away
+    two = pd.concat([res[(res["query"] == "q1") & (res["term"] == "A")],
+                     res[(res["query"] == "q3") & (res["term"] == "C")]])
+    assert fenrir.cluster_terms(two)["is_representative"].all()
+
+
+def test_dotplot_draws_every_selected_term_even_with_lenient_alpha():
+    res = fenrir.ora_multi(QUERIES, BG, SETS)
+    # loose alpha: some representatives have 0.05 < padj < alpha in the query they came from
+    reps = fenrir.representative_terms(res, alpha=0.9)
+    assert reps.attrs["alpha"] == 0.9
+    ax = fenrir.dotplot_multi(res, reps)                                   # max_padj="auto"
+    assert len(ax.get_yticklabels()) == len(reps)
+
+
+def test_dotplot_warns_about_terms_that_cannot_be_drawn():
+    res = fenrir.ora_multi(QUERIES, BG, SETS)
+    reps = fenrir.representative_terms(res, alpha=0.9)
+    thr = res.loc[res["term"].isin(reps["term"]), "padj"].min()            # keeps only the single best result
+    with pytest.warns(UserWarning, match=r"not drawn"):
+        ax = fenrir.dotplot_multi(res, reps, max_padj=thr)
+    assert len(ax.get_yticklabels()) < len(reps)

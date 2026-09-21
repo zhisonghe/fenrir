@@ -138,7 +138,7 @@ fenrir.dotplot_multi(res, terms,
                      size="overlap",                    # dot size: number of hit genes
                      color_limits=(0, 50),              # values above are squished to the limit
                      color_scale="sqrt", cmap="inferno",
-                     max_padj=0.05,                     # only draw dots where padj <= 0.05 (None: draw all)
+                     max_padj="auto",                   # draw dots where padj <= max(0.05, alpha used for terms); None: draw all
                      term_order="first_query",          # or "as_given"
                      labels_right=True)                 # term labels on the right
 ```
