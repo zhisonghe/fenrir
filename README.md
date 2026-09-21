@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo/logo.png" alt="fenrir logo" width="220">
+</p>
+
 # fenrir: functional enrichment for notebooks
 
 Over-representation analysis (Fisher's exact test, optionally DAVID's EASE score) and
