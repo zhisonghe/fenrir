@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fenrir"
+version = "0.1.0"
+description = "Functional enrichment (ORA + GSEA) for notebooks: GO, Reactome, KEGG, MSigDB"
+requires-python = ">=3.10"
+dependencies = [
+  "gseapy>=1.1", "goatools", "mygene", "pandas", "numpy", "scipy",
+  "statsmodels", "matplotlib", "lxml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ipykernel"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fenrir"]
+
+[tool.pytest.ini_options]
+markers = ["network: needs internet access"]

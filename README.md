@@ -1,0 +1,150 @@
+# fenrir: functional enrichment for notebooks
+
+Over-representation analysis (Fisher's exact test, optionally DAVID's EASE score) and
+ranked GSEA over GO, Reactome, KEGG and MSigDB, with gene ID conversion and species support.
+
+- **ORA**: own thin implementation on `scipy`/`statsmodels` (validated against `scipy.stats.fisher_exact` and `gseapy.enrich` in the tests)
+- **GSEA**: wraps [`gseapy.prerank`](https://github.com/zqfang/GSEApy)
+- **GO**: built from the official GAF + OBO files with [goatools](https://github.com/tanghaibao/goatools), annotations propagated up the ontology
+- **Reactome / KEGG / Hallmark / WikiPathways / ...**: from MSigDB via GSEApy
+- **ID conversion**: [MyGene.info](https://mygene.info) via `mygene`
+
+## Install
+
+```bash
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python -e ".[dev]"
+```
+
+Requires Python >= 3.10 and internet access (first download of annotations, and ID conversion).
+Annotations are cached in `~/.cache/fenrir` (override with the `FENRIR_CACHE_DIR` environment variable).
+A runnable walkthrough is in `notebooks/example.ipynb`.
+
+## Quick start
+
+```python
+import fenrir
+
+genes = ["STAT1", "IRF1", "GBP1", "CXCL10", ...]        # gene symbols of interest
+background = [...]                                        # all genes that could have been selected
+
+res = fenrir.ora(genes, background,
+             {"GO_BP": "GO_BP", "Reactome": "reactome", "KEGG": "kegg"},
+             species="human")
+res[res.padj < 0.05].head()
+```
+
+The **background** matters: use every gene detected/tested in your experiment, not the whole genome.
+Genes of interest missing from the background are dropped with a warning.
+
+## Gene-set sources
+
+`fenrir.load_gene_sets(source, species="human")` returns `{term: [gene symbols]}`.
+
+| `source` | Contents |
+|---|---|
+| `"GO_BP"`, `"GO_MF"`, `"GO_CC"` | Gene Ontology (any supported species) |
+| `"reactome"` | Reactome pathways (human, mouse) |
+| `"kegg"` | KEGG legacy pathways (human only) |
+| `"hallmark"` | MSigDB Hallmark (human, mouse) |
+| `"wikipathways"`, `"biocarta"`, `"pid"` | Other MSigDB pathway collections |
+| any MSigDB category, e.g. `"c7.all"` | Raw MSigDB collection name |
+| `"path/to/sets.gmt"` | Your own GMT file |
+
+Supported species: human, mouse, rat, zebrafish, fly, worm, yeast, arabidopsis (GO);
+human and mouse (MSigDB). Use `fenrir.available_sources()` to list names.
+
+```python
+fenrir.load_go("human", "BP", exclude_evidence=("IEA",))   # drop electronic annotations
+fenrir.load_msigdb("c2.cp.reactome", version="2025.1")     # pick an MSigDB release
+```
+
+## Over-representation analysis
+
+```python
+# one library
+res = fenrir.ora(genes, background, "GO_BP")
+
+# several libraries at once (FDR is applied per library)
+res = fenrir.ora(genes, background, {"GO_BP": "GO_BP", "Hallmark": "hallmark"})
+
+# your own gene sets
+res = fenrir.ora(genes, background, {"my_set": ["A", "B", "C"], "other": ["D", "E"]}, min_size=2)
+
+# DAVID-style EASE score (more conservative: overlap reduced by one)
+res = fenrir.ora(genes, background, "reactome", method="ease")
+
+# term size limits are counted within the background
+res = fenrir.ora(genes, background, "GO_BP", min_size=10, max_size=300)
+```
+
+Result columns: `library, term, overlap, term_size, n_genes, n_background, gene_ratio, bg_ratio,
+fold_enrichment, odds_ratio, pvalue, padj, genes`. Sorted by `padj`; run details are in `res.attrs`.
+
+Other options: `correction` (any `statsmodels` method, default `"fdr_bh"`), `min_overlap`,
+`case_insensitive` (default `True`).
+
+## Reduce redundancy
+
+GO results are highly redundant. Cluster terms by shared hit genes and keep one per cluster:
+
+```python
+sig = fenrir.cluster_terms(res[res.padj < 0.05], threshold=0.5)
+sig[sig.is_representative]
+```
+
+## Plot
+
+```python
+fenrir.dotplot(res[res.library == "GO_BP"], top=15, title="GO BP")
+```
+
+## Ranked GSEA
+
+```python
+# ranked_scores: pd.Series indexed by gene symbol, e.g. signed -log10 p, t-statistic or log fold change
+gs = fenrir.gsea(ranked_scores, {"Hallmark": "hallmark", "Reactome": "reactome"},
+             min_size=15, max_size=500, permutation_num=1000, seed=0)
+gs.head()   # library, term, es, nes, pvalue, padj, fwer, tag_pct, gene_pct, leading_edge
+```
+
+Positive NES means enrichment at the top of the ranking. Duplicate genes keep the score with the
+largest absolute value; NaN and infinite scores are dropped.
+
+## Gene ID conversion
+
+Gene sets use **symbols**, so convert other ID types first. Supported types: `symbol`, `entrez`,
+`ensembl`, `uniprot`, `refseq`.
+
+```python
+fenrir.convert_ids(["TP53", "BRCA1", "NOPE1"], "symbol", "entrez")
+#   long-format DataFrame (input, output); one-to-many mappings give several rows,
+#   unmapped inputs have output = NaN
+
+symbols = fenrir.convert_list(["ENSG00000141510", "ENSG00000012048"], "ensembl", "symbol")
+fenrir.convert_list(["Trp53"], "symbol", "entrez", species="mouse")
+```
+
+## Other species
+
+```python
+mouse_bp = fenrir.load_gene_sets("GO_BP", species="mouse")
+res = fenrir.ora(mouse_genes, mouse_bg, {"GO_BP": mouse_bp, "Reactome": "reactome"}, species="mouse")
+```
+
+Gene symbols must match the species' convention (for example `Trp53` in mouse, `TP53` in human);
+matching is case-insensitive by default.
+
+## Notes
+
+- KEGG is available for human only, as the MSigDB legacy snapshot. Check KEGG's license terms for your use.
+- MSigDB is pinned to release 2025.1 by default so results are reproducible.
+- Python API summary: `ora`, `gsea`, `load_gene_sets`, `load_go`, `load_msigdb`, `available_sources`,
+  `read_gmt`, `write_gmt`, `convert_ids`, `convert_list`, `cluster_terms`, `dotplot`.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q                  # everything
+.venv/bin/python -m pytest -q -m "not network" # offline tests only
+```
